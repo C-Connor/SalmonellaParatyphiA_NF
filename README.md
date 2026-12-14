@@ -1,9 +1,10 @@
 # Nextflow pipeline for S. Paratyphi A analysis
 
-Pipeline used to generate genomic data for publication.
+Pipeline used to generate genomic data for publication: https://doi.org/10.64898/2026.08.20.26360952
 
+This codebase is not intended as a stand-alone tool but rather as a reference for the analysis methods used in the associated publication.
 
-To run pipeline, clone this repository `git clone`. 
+If you wish to recreate the analysis, you can clone this repository `git clone https://github.com/C-Connor/SalmonellaParatyphiA_NF`. 
 
 Create conda environment using yaml file `conda env create -f environment.yml`. And activate `conda activate parayphiA`
 
@@ -22,14 +23,14 @@ Assumes that the fastq files have some common ending, and the first 14 character
 
 
 Initial nextflow run:
-
+(drop the `--long_read_assemblies` if you haven't made them)
 ```bash
 cd Nextflow
 conda activate paratyphiA
 nextflow run main.nf --input_file ../input.list -c nextflow.config -resume --long_read_assemblies ../LongInput.list
 ```
 
-This will generate the basic genomic characterisation output files in `results/`. Collect the results and apply QC filters. This was done in Python / Marimo notebook: `ParatyphiA_QCChecksAndCollation.py`.
+This will generate the basic genomic characterisation output files in `results/`. Collect the results and apply QC filters. This was done in Python / Marimo notebook included in this repo: `ParatyphiA_QCChecksAndCollation.py`.
 
 Once the data has been QC checked, can run the pipeline a second time providing the QC pass list to build a core genome alignment for phylogenetic tree constructions (`--tree_samples_list`). Can also provide long read genome assemblies for characterisation as well (`--long_read_assemblies`).
 
@@ -41,3 +42,5 @@ nextflow run main.nf --input_file ../input.list -c nextflow.config -resume --lon
 ```
 
 Outputs will be in `results/`.
+
+The results are processed R markdown file to make the figures for the paper. Code can be round in `R/`.

@@ -141,6 +141,26 @@ pGY2sampleIDs <- mergedResults %>%
   pull(SampleID)
 ```
 
+```{r}
+rfb_seqs <- read_seqs("../rfbgggenomes/rfbLocusAlignment/AllrfbLocus.fna")
+rfb_seqs
+```
+
+```{r}
+rfb_genes <- read_gff3("../rfbgggenomes/rfbLocusAlignment/bakta/AllrfbLocusBakta.gff3")
+rfb_genes
+```
+
+```{r}
+rfb_paf <- read_paf("../rfbgggenomes/rfbLocusAlignment/minimapping.paf")
+rfb_paf <- rfb_paf %>%
+  mutate(
+    Identity = (map_match / map_length) *100
+  )
+rfb_paf
+```
+
+
 # List of Sample IDs for tree - one sample per patient
 ```{r}
 SRGenomicsPlusMeta %>%
@@ -185,39 +205,63 @@ SRGenomicsPlusMeta %>%
 
 #sample type bar graph
 ```{r}
-plot.Meta.SampleTypeTime <- SRGenomicsPlusMeta %>%
+sample_data <- SRGenomicsPlusMeta %>%
   filter(
     InclusionExclusion == 'included',
-    UniquePatients == TRUE
-    ) %>%
+    UniquePatients == TRUE,
+    !is.na(ymd(received_date))
+  ) %>%
   mutate(
-    Quarter = floor_date(ymd(received_date),unit = 'quarter') + days(45),
+    Quarter = floor_date(ymd(received_date), unit = 'quarter') + days(45),
     `Sample Type` = case_when(
       site == "FAECES" ~ "Faecal",
-      site %in% c("BLOOD","BLOOD CULTURE") ~ 'Blood',
+      site %in% c("BLOOD", "BLOOD CULTURE") ~ "Blood",
       site == "URINE" ~ "Urine",
-      site == 'TISSUE' ~ 'Tissue',
-      T ~ 'Unknown'
+      site == "TISSUE" ~ "Tissue",
+      TRUE ~ "Unknown"
     )
   ) %>%
-  group_by(Quarter,`Sample Type`) %>%
-  summarise(count=n()) %>%
-  ggplot(aes(x=Quarter,fill=`Sample Type`,y=count)) +
-  geom_bar(stat='identity') +
-  scale_fill_manual(values = c(
-    "Faecal" = '#a6611a',
-    "Blood" = "#d53e4f",
-    'Urine' = '#fee090',
-    'Tissue' = '#e9a3c9',
-    'Unknown' = 'grey'
-  )) +
-  theme_bw() +
-  labs(
-    x='Date of Sample Receipt (Grouped by Quarter)',
-    y='Case Count'
+  count(Quarter, `Sample Type`, name = "count")
+
+# Totals for each quarter (above the bars)
+sample_time_totals <- sample_data %>%
+  count(Quarter, wt = count, name = "total")
+
+# Totals for each sample type (legend)
+type_totals <- sample_data %>%
+  count(`Sample Type`, wt = count, name = "total")
+
+type_labels <- setNames(
+  paste0(type_totals$`Sample Type`, "\n(n=", type_totals$total, ")"),
+  type_totals$`Sample Type`
+)
+
+plot.Meta.SampleTypeTime <- ggplot(sample_data, aes(x = Quarter, y = count)) +
+  geom_col(aes(fill = `Sample Type`)) +
+  annotate('rect', xmin = ymd('2020-04-01'), xmax = ymd('2022-01-01'),
+           ymin = -Inf, ymax = Inf, alpha = 0.25) +
+  geom_text(data = sample_time_totals, aes(y = total, label = total),
+            vjust = -0.5, size = 3) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
+  scale_fill_manual(
+    values = c(
+      "Faecal" = "#a6611a",
+      "Blood" = "#d53e4f",
+      "Urine" = "#fee090",
+      "Tissue" = "#e9a3c9",
+      "Unknown" = "grey"
+    ),
+    labels = type_labels
   ) +
-    annotate('rect',xmin = ymd('2020-04-01'), xmax = ymd('2022-01-01'),ymin = -Inf, ymax=Inf,alpha=0.25)
+  theme_bw() +
+  theme(legend.key.spacing.y = unit(0.3, "cm")) +
+  labs(
+    x = "Date of Sample Receipt (Grouped by Quarter)",
+    y = "Case Count",
+    fill = "Sample Type"
+  )
 plot.Meta.SampleTypeTime
+#ggsave("Figures/SampleTypeOverTime.pdf",dpi=300,units = 'cm',width = 18,height = 10)
 
 #ggsave("Figures/SampleTypeOverTime.pdf",dpi=300,units = 'cm',width = 18,height = 10)
 ```
@@ -443,41 +487,65 @@ plot.Meta.CountryTime <- SRGenomicsPlusMeta %>%
   filter(
     InclusionExclusion == 'included',
     UniquePatients == TRUE,
-    InfectionSource == 'Travel'
-    ) %>%
-  mutate(
-    Quarter = floor_date(ymd(received_date),unit = 'quarter') + days(45) #swap to received date as collection date is sometimes empty
+    InfectionSource == 'Travel',
+    !is.na(ymd(received_date))
   ) %>%
-  group_by(Quarter,CountryOfTravel) %>%
-  summarise(count=n()) %>%
-  #pivot_wider(names_from = ReportedTravel,names_prefix = "WGS_ReportedTravel_",values_from = count)
-  ggplot(aes(x=Quarter,fill=CountryOfTravel,y=count)) +
-  geom_bar(stat='identity') +
-  scale_fill_manual(values = plot.fill.Country
-    ) +
-  #geom_line(data=reportedCases, aes(x=Quarter,y=NNDSS_notifications,colour='Notifications'),inherit.aes = F,linewidth = 1) +
-  scale_color_manual(values = c("Notifications" = "#7570b3")) +
+  mutate(
+    Quarter = floor_date(ymd(received_date), unit = 'quarter') + days(45), # received date, as collection date is sometimes empty
+    CountryOfTravel = replace_na(as.character(CountryOfTravel), "Unknown")
+  ) %>%
+  count(Quarter, CountryOfTravel, name = "count")
+
+# Totals for each quarter (above the bars)
+time_totals <- country_time_data %>%
+  count(Quarter, wt = count, name = "total")
+
+# Totals for each country (legend)
+travel_totals <- country_time_data %>%
+  count(CountryOfTravel, wt = count, name = "total")
+
+travel_names <- travel_totals$CountryOfTravel
+
+travel_labels <- setNames(
+  paste0(travel_names, "\n(n=", travel_totals$total, ")"),
+  travel_totals$CountryOfTravel
+)
+
+plot.Meta.CountryTime <- ggplot(country_time_data, aes(x = Quarter, y = count)) +
+  geom_col(aes(fill = CountryOfTravel)) +
+  annotate('rect', xmin = ymd('2020-04-01'), xmax = ymd('2022-01-01'),
+           ymin = -Inf, ymax = Inf, alpha = 0.25) +
+  geom_text(data = time_totals, aes(y = total, label = total),
+            vjust = -0.5, size = 3) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
+  scale_fill_manual(values = plot.fill.Country, labels = travel_labels) +
   theme_bw() +
-  #theme(legend.title = element_blank()) +
+  theme(legend.key.spacing.y = unit(0.3, "cm")) +
   labs(
-    y="Case Count",
-    x="Date of Sample Receipt (Grouped by Quarter)",
-    fill="Country of Travel",
-    #colour="National Disease Surveillance"
-  ) +
-  annotate('rect',xmin = ymd('2020-04-01'), xmax = ymd('2022-01-01'),ymin = -Inf, ymax=Inf,alpha=0.25)
+    y = "Case Count",
+    x = "Date of Sample Receipt (Grouped by Quarter)",
+    fill = "Country of Travel"
+  )
 plot.Meta.CountryTime
 
 ggsave("Figures/SuppFig2.pdf",dpi=300,units='cm',width=20,height=10)
 ```
 
 ```{r}
+# ggarrange(
+#   plot.Meta.SampleTypeTime,
+#   plot.Meta.CountryTime,
+#   nrow=2,ncol=1,
+#   labels=c("A","B"),
+#   align='v'
+# )
+
 ggarrange(
-  plot.Meta.SampleTypeTime,
-  plot.Meta.CountryTime,
-  nrow=2,ncol=1,
-  labels=c("A","B"),
-  align='v'
+  plot.Meta.SampleTypeTime + theme(legend.justification = "left"),
+  plot.Meta.CountryTime + theme(legend.justification = "left"),
+  nrow = 2, ncol = 1,
+  labels = c("A", "B"),
+  align = "v"
 )
 ggsave("Figures/TimeTypeCountry.pdf",dpi=300,width = 20,height = 20,units = 'cm')
 ```
@@ -485,25 +553,68 @@ ggsave("Figures/TimeTypeCountry.pdf",dpi=300,width = 20,height = 20,units = 'cm'
 
 #age sex bar graph
 ```{r}
-SRGenomicsPlusMeta %>%
+# SRGenomicsPlusMeta %>%
+#   filter(
+#     InclusionExclusion == 'included',
+#     UniquePatients == TRUE,
+#     !is.na(sex),
+#     !is.na(age)
+#     ) %>%
+#   mutate(
+#     age_grouped = cut(age,breaks = c(0,10,20,30,40,50,60,70,80,90,100),right = F,labels=c("0-9","10-19","20-29","30-39","40-49","50-59","60-69","70-79","80-89","90-99")),
+#     sex = case_when(is.na(sex) ~ 'No Data',T~sex)
+#   ) %>%
+#   ggplot(aes(x=age_grouped,fill=sex)) +
+#   geom_bar(position = position_dodge(preserve = 'single')) +
+#   scale_fill_manual(values = c("F"="#1b9e77","M"="#7570b3",'No Data'='grey'),labels=c("F"="Female","M"="Male")) +
+#   theme_bw() +
+#   labs(
+#     x='Age of Patient at Time of Sample Collection (Grouped by Decade)',
+#     y='Count of Cases',
+#     fill="Patient Sex"
+#   )
+
+sex_data <- SRGenomicsPlusMeta %>%
   filter(
     InclusionExclusion == 'included',
     UniquePatients == TRUE,
     !is.na(sex),
     !is.na(age)
-    ) %>%
-  mutate(
-    age_grouped = cut(age,breaks = c(0,10,20,30,40,50,60,70,80,90,100),right = F,labels=c("0-9","10-19","20-29","30-39","40-49","50-59","60-69","70-79","80-89","90-99")),
-    sex = case_when(is.na(sex) ~ 'No Data',T~sex)
   ) %>%
-  ggplot(aes(x=age_grouped,fill=sex)) +
-  geom_bar(position = position_dodge(preserve = 'single')) +
-  scale_fill_manual(values = c("F"="#1b9e77","M"="#7570b3",'No Data'='grey'),labels=c("F"="Female","M"="Male")) +
+  mutate(
+    age_grouped = cut(age, breaks = seq(0, 100, 10), right = FALSE,
+                      labels = c("0-9","10-19","20-29","30-39","40-49",
+                                 "50-59","60-69","70-79","80-89","90-99"))
+  ) %>%
+  count(age_grouped, sex)
+
+# Totals for each sex (legend)
+sex_totals <- sex_data %>%
+  count(sex, wt = n, name = "total")
+
+sex_names <- c("F" = "Female", "M" = "Male")
+
+sex_labels <- setNames(
+  paste0(sex_names[as.character(sex_totals$sex)], "\n(n=", sex_totals$total, ")"),
+  sex_totals$sex
+)
+
+ggplot(sex_data, aes(x = age_grouped, y = n, fill = sex)) +
+  geom_col(position = position_dodge(width = 0.9, preserve = "single")) +
+  geom_text(
+    aes(label = n),
+    position = position_dodge(width = 0.9, preserve = "single"),
+    vjust = -0.5,
+    size = 3
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
+  scale_fill_manual(values = c("F" = "#1b9e77", "M" = "#7570b3"), labels = sex_labels) +
   theme_bw() +
+  theme(legend.key.spacing.y = unit(0.3, "cm")) +
   labs(
-    x='Age of Patient at Time of Sample Collection (Grouped by Decade)',
-    y='Count of Cases',
-    fill="Patient Sex"
+    x = "Age of Patient at Time of Sample Collection (Grouped by Decade)",
+    y = "Count of Cases",
+    fill = "Patient Sex"
   )
 
 ggsave("Figures/PatientDemography.pdf",dpi=300,units = 'cm',width = 18,height = 10)
@@ -582,19 +693,30 @@ plot.fill.Country <- c(
     'Unknown' = 'grey'
     )
 
-SRGenomicsPlusMeta %>%
-  filter(InclusionExclusion == 'included', UniquePatients == TRUE, InfectionSource=='Travel') %>%
-  group_by(CountryOfTravel,ParaType_Genotype) %>%
-  summarise(count=n()) %>%
-  ggplot(aes(x=ParaType_Genotype,fill=CountryOfTravel,y=count)) +
-  geom_bar(stat = 'identity') +
-  scale_fill_manual(values = plot.fill.Country) +
+plot_data <- SRGenomicsPlusMeta %>%
+  filter(InclusionExclusion == 'included', UniquePatients == TRUE, InfectionSource == 'Travel') %>%
+  count(CountryOfTravel, ParaType_Genotype, name = "count")
+
+totals <- plot_data %>%
+  count(ParaType_Genotype, wt = count, name = "total")
+
+country_totals <- plot_data %>%
+  count(CountryOfTravel, wt = count, name = "total")
+
+country_labels <- setNames(
+  paste0(country_totals$CountryOfTravel, "\n(n=", country_totals$total, ")"),
+  country_totals$CountryOfTravel
+)
+
+ggplot(plot_data, aes(x = ParaType_Genotype, y = count)) +
+  geom_col(aes(fill = CountryOfTravel)) +
+  geom_text(data = totals, aes(y = total, label = total), vjust = -0.5) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
+  scale_fill_manual(values = plot.fill.Country, labels = country_labels) +
   theme_bw() +
-  labs(
-    y="Case Count",
-    x="Paratype Genotype",
-    fill="Country"
-  )
+  theme(legend.key.spacing.y = unit(0.3, "cm")) +
+  labs(y = "Case Count", x = "Paratype Genotype", fill = "Country")
+
 
 ggsave("Figures/GenotypeByCountry.pdf",dpi=300,units = 'cm',width = 22,height = 10)
 ```
@@ -612,46 +734,63 @@ plot.fill.qrdr <- c(
 )
 
 
-plot.AMR.genotype <- SRGenomicsPlusMeta %>%
-  filter(InclusionExclusion == 'included', UniquePatients == T) %>%
-  count(ParaType_Genotype,Quinolone) %>%
+amr_data <- SRGenomicsPlusMeta %>%
+  filter(InclusionExclusion == 'included', UniquePatients == TRUE) %>%
   mutate(Quinolone = case_when(
     Quinolone == "" ~ "None",
-    T ~ Quinolone
+    TRUE ~ Quinolone
   )) %>%
-  ggplot(aes(x=ParaType_Genotype,y=n,fill=Quinolone)) +
-  geom_bar(stat = 'identity') +
+  count(ParaType_Genotype, Quinolone)
+
+# Totals for each genotype (above the bars)
+genotype_totals <- amr_data %>%
+  count(ParaType_Genotype, wt = n, name = "total")
+
+# Totals for each resistance group (legend)
+resistance_totals <- amr_data %>%
+  count(Quinolone, wt = n, name = "total")
+
+resistance_names <- c(
+  'None' = 'None',
+  'gyrA_D87N' = 'GyrA-D87N',
+  'gyrA_D87N,gyrA_S83F' = 'GyrA-D87N & S83F',
+  'gyrA_S83F' = 'GyrA-S83F',
+  'gyrA_S83F,gyrB_E466D' = 'GyrA-S83F & GyrB-E466D',
+  'gyrA_S83Y' = 'GyrA-S83Y'
+)
+
+resistance_labels <- setNames(
+  paste0(resistance_names[resistance_totals$Quinolone],
+         "<br>(n=", resistance_totals$total, ")"),
+  resistance_totals$Quinolone
+)
+
+plot.AMR.genotype <- ggplot(amr_data, aes(x = ParaType_Genotype, y = n)) +
+  geom_col(aes(fill = Quinolone)) +
+  geom_text(data = genotype_totals, aes(y = total, label = total), vjust = -0.5) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
   scale_fill_manual(
     values = c(
-      # 'None' = 'grey',
-      # 'gyrA_D87N' = '#e37861',
-      # 'gyrA_D87N,gyrA_S83F' = '#ceae3e',
-      # 'gyrA_S83F' = '#91c668',
-      # 'gyrA_S83F,gyrB_E466D' = '#52d5af',
-      # 'gyrA_S83Y' = '#bf80ce'
       "None" = 'grey',
-  "gyrA_S83F" = "#66c2a5",
-  "gyrA_S83Y" = "#fc8d62",
-  "gyrA_D87N" = "#8da0cb",
-  "gyrA_D87N,gyrA_S83F" = "#e78ac3",
-  "gyrA_S83F,gyrB_E466D" = '#a6d854'
+      "gyrA_S83F" = "#66c2a5",
+      "gyrA_S83Y" = "#fc8d62",
+      "gyrA_D87N" = "#8da0cb",
+      "gyrA_D87N,gyrA_S83F" = "#e78ac3",
+      "gyrA_S83F,gyrB_E466D" = "#a6d854"
     ),
-    labels = c(
-      'None' = 'None',
-      'gyrA_D87N' = 'GyrA-D87N',
-      'gyrA_D87N,gyrA_S83F' = 'GyrA-D87N & S83F',
-      'gyrA_S83F' = 'GyrA-S83F',
-      'gyrA_S83F,gyrB_E466D' = 'GyrA-S83F & GyrB-E466D',
-      'gyrA_S83Y' = 'GyrA-S83Y'
-    )
+    labels = resistance_labels
   ) +
   theme_bw() +
-  labs(
-    y="Case Count",
-    x="Paratype Genotype",
-    fill="Resistance"
+  theme(
+    legend.text = element_markdown(),
+    legend.key.spacing.y = unit(0.3, "cm")
   ) +
-  theme(legend.text = element_markdown())
+  labs(
+    y = "Case Count",
+    x = "Paratype Genotype",
+    fill = "Resistance"
+  )
+
 plot.AMR.genotype
 ```
 
@@ -699,105 +838,140 @@ fisher.test(test)
 
 # plot AMR against time
 ```{r}
-plot.AMR.time <- SRGenomicsPlusMeta %>%
+time_data <- SRGenomicsPlusMeta %>%
   filter(
     InclusionExclusion == 'included',
     UniquePatients == TRUE
-    ) %>%
+  ) %>%
   mutate(
-    Quarter = floor_date(ymd(received_date),unit = 'quarter') + days(45), #swap to received date as collection date is sometimes empty
+    Quarter = floor_date(ymd(received_date), unit = 'quarter') + days(45), # received date, as collection date is sometimes empty
     Quinolone = case_when(
-    Quinolone == "" ~ "None",
-    T ~ Quinolone
-  )) %>%
-  group_by(Quarter,Quinolone) %>%
-  summarise(count=n()) %>%
-  #pivot_wider(names_from = ReportedTravel,names_prefix = "WGS_ReportedTravel_",values_from = count)
-  ggplot(aes(x=Quarter,fill=Quinolone,y=count)) +
-  geom_bar(stat='identity') +
+      Quinolone == "" ~ "None",
+      TRUE ~ Quinolone
+    )
+  ) %>%
+  count(Quarter, Quinolone, name = "count")
+
+# Totals for each quarter (above the bars)
+quarter_totals <- time_data %>%
+  count(Quarter, wt = count, name = "total")
+
+# Totals for each resistance group (legend)
+resistance_totals <- time_data %>%
+  count(Quinolone, wt = count, name = "total")
+
+resistance_names <- c(
+  'None' = 'None',
+  'gyrA_D87N' = 'GyrA-D87N',
+  'gyrA_D87N,gyrA_S83F' = 'GyrA-D87N & S83F',
+  'gyrA_S83F' = 'GyrA-S83F',
+  'gyrA_S83F,gyrB_E466D' = 'GyrA-S83F & GyrB-E466D',
+  'gyrA_S83Y' = 'GyrA-S83Y'
+)
+
+resistance_labels <- setNames(
+  paste0(resistance_names[resistance_totals$Quinolone],
+         "<br>(n=", resistance_totals$total, ")"),
+  resistance_totals$Quinolone
+)
+
+plot.AMR.time <- ggplot(time_data, aes(x = Quarter, y = count)) +
+  geom_col(aes(fill = Quinolone)) +
+  annotate('rect', xmin = ymd('2020-04-01'), xmax = ymd('2022-01-01'),
+           ymin = -Inf, ymax = Inf, alpha = 0.25) +
+  geom_text(data = quarter_totals, aes(y = total, label = total),
+            vjust = -0.5, size = 3) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
   scale_fill_manual(
     values = c(
-      # 'None' = 'grey',
-      # 'gyrA_D87N' = '#e37861',
-      # 'gyrA_D87N,gyrA_S83F' = '#ceae3e',
-      # 'gyrA_S83F' = '#91c668',
-      # 'gyrA_S83F,gyrB_E466D' = '#52d5af',
-      # 'gyrA_S83Y' = '#bf80ce'
-            "None" = 'grey',
-  "gyrA_S83F" = "#66c2a5",
-  "gyrA_S83Y" = "#fc8d62",
-  "gyrA_D87N" = "#8da0cb",
-  "gyrA_D87N,gyrA_S83F" = "#e78ac3",
-  "gyrA_S83F,gyrB_E466D" = '#a6d854'
+      "None" = 'grey',
+      "gyrA_S83F" = "#66c2a5",
+      "gyrA_S83Y" = "#fc8d62",
+      "gyrA_D87N" = "#8da0cb",
+      "gyrA_D87N,gyrA_S83F" = "#e78ac3",
+      "gyrA_S83F,gyrB_E466D" = "#a6d854"
     ),
-    labels = c(
-      'None' = 'None',
-      'gyrA_D87N' = 'GyrA-D87N',
-      'gyrA_D87N,gyrA_S83F' = 'GyrA-D87N & S83F',
-      'gyrA_S83F' = 'GyrA-S83F',
-      'gyrA_S83F,gyrB_E466D' = 'GyrA-S83F & GyrB-E466D',
-      'gyrA_S83Y' = 'GyrA-S83Y'
-    )
+    labels = resistance_labels
   ) +
   theme_bw() +
-  #theme(legend.title = element_blank()) +
-  labs(
-    y="Case Count",
-    x="Date of Sample Receipt (Grouped by Quarter)",
-    fill="Resistance",
-    #colour="National Disease Surveillance"
+  theme(
+    legend.text = element_markdown(),
+    legend.key.spacing.y = unit(0.3, "cm")
   ) +
-  annotate('rect',xmin = ymd('2020-04-01'), xmax = ymd('2022-01-01'),ymin = -Inf, ymax=Inf,alpha=0.25) +
-  theme(legend.text = element_markdown())
+  labs(
+    y = "Case Count",
+    x = "Date of Sample Receipt (Grouped by Quarter)",
+    fill = "Resistance"
+  )
+
 plot.AMR.time
 ```
 
 # plot AMR against country
 ```{r}
-plot.AMR.Country <- SRGenomicsPlusMeta %>%
-  filter(InclusionExclusion == 'included', UniquePatients == T,InfectionSource=='Travel') %>%
-  count(CountryOfTravel,Quinolone) %>%
-  mutate(Quinolone = case_when(
-    Quinolone == "" ~ "None",
-    T ~ Quinolone
-  )) %>%
-  ggplot(aes(x=CountryOfTravel,y=n,fill=Quinolone)) +
-  geom_bar(stat = 'identity') +
+amr_country_data <- SRGenomicsPlusMeta %>%
+  filter(InclusionExclusion == 'included', UniquePatients == TRUE, InfectionSource == 'Travel') %>%
+  mutate(
+    CountryOfTravel = replace_na(as.character(CountryOfTravel), "Unknown"),
+    Quinolone = case_when(
+      Quinolone == "" ~ "None",
+      TRUE ~ Quinolone
+    )
+  ) %>%
+  count(CountryOfTravel, Quinolone)
+
+# Totals for each country (above the bars)
+country_bar_totals <- amr_country_data %>%
+  count(CountryOfTravel, wt = n, name = "total")
+
+# Totals for each resistance group (legend)
+amr_totals <- amr_country_data %>%
+  count(Quinolone, wt = n, name = "total")
+
+resistance_names <- c(
+  'None' = 'None',
+  'gyrA_D87N' = 'GyrA-D87N',
+  'gyrA_D87N,gyrA_S83F' = 'GyrA-D87N & S83F',
+  'gyrA_S83F' = 'GyrA-S83F',
+  'gyrA_S83F,gyrB_E466D' = 'GyrA-S83F & GyrB-E466D',
+  'gyrA_S83Y' = 'GyrA-S83Y'
+)
+
+amr_labels <- setNames(
+  paste0(resistance_names[amr_totals$Quinolone],
+         "<br>(n=", amr_totals$total, ")"),
+  amr_totals$Quinolone
+)
+
+plot.AMR.Country <- ggplot(amr_country_data, aes(x = CountryOfTravel, y = n)) +
+  geom_col(aes(fill = Quinolone)) +
+  geom_text(data = country_bar_totals, aes(y = total, label = total),
+            vjust = -0.5, size = 3) +
   scale_x_discrete(labels = c("Hong Kong (SAR of China)" = "Hong Kong\n(SAR of China)")) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
   scale_fill_manual(
     values = c(
-      # 'None' = 'grey',
-      # 'gyrA_D87N' = '#e37861',
-      # 'gyrA_D87N,gyrA_S83F' = '#ceae3e',
-      # 'gyrA_S83F' = '#91c668',
-      # 'gyrA_S83F,gyrB_E466D' = '#52d5af',
-      # 'gyrA_S83Y' = '#bf80ce'
-            "None" = 'grey',
-  "gyrA_S83F" = "#66c2a5",
-  "gyrA_S83Y" = "#fc8d62",
-  "gyrA_D87N" = "#8da0cb",
-  "gyrA_D87N,gyrA_S83F" = "#e78ac3",
-  "gyrA_S83F,gyrB_E466D" = '#a6d854'
+      "None" = 'grey',
+      "gyrA_S83F" = "#66c2a5",
+      "gyrA_S83Y" = "#fc8d62",
+      "gyrA_D87N" = "#8da0cb",
+      "gyrA_D87N,gyrA_S83F" = "#e78ac3",
+      "gyrA_S83F,gyrB_E466D" = "#a6d854"
     ),
-    labels = c(
-      'None' = 'None',
-      'gyrA_D87N' = 'GyrA-D87N',
-      'gyrA_D87N,gyrA_S83F' = 'GyrA-D87N & S83F',
-      'gyrA_S83F' = 'GyrA-S83F',
-      'gyrA_S83F,gyrB_E466D' = 'GyrA-S83F & GyrB-E466D',
-      'gyrA_S83Y' = 'GyrA-S83Y'
-    )
+    labels = amr_labels
   ) +
   theme_bw() +
-  labs(
-    y="Case Count",
-    x="Country of Travel",
-    fill="Resistance"
+  theme(
+    legend.text = element_markdown(),
+    legend.key.spacing.y = unit(0.3, "cm"),
+    axis.text.x = element_text(angle = 45, hjust = 1)
   ) +
-    theme(
-      legend.text = element_markdown(),
-      axis.text.x = element_text(angle=45,hjust=1)
-      )
+  labs(
+    y = "Case Count",
+    x = "Country of Travel",
+    fill = "Resistance"
+  )
+
 plot.AMR.Country
 ```
 
@@ -1289,27 +1463,6 @@ plot.rfbDepthNorm
 ```
 
 ## gggenomes
-
-```{r}
-rfb_seqs <- read_seqs("../rfbgggenomes/rfbLocusAlignment/AllrfbLocus.fna")
-rfb_seqs
-```
-
-
-```{r}
-rfb_genes <- read_gff3("../rfbgggenomes/rfbLocusAlignment/bakta/AllrfbLocusBakta.gff3")
-rfb_genes
-```
-
-
-```{r}
-rfb_paf <- read_paf("../rfbgggenomes/rfbLocusAlignment/minimapping.paf")
-rfb_paf <- rfb_paf %>%
-  mutate(
-    Identity = (map_match / map_length) *100
-  )
-rfb_paf
-```
 
 
 SampleID	Min	Max
